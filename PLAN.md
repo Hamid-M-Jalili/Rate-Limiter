@@ -1,9 +1,5 @@
 # Rate Limiter — Audit & Fix Plan
 
-- **Status:** P0 done — baseline verified (`testLeakingEffect` failed before the
-  fix); P0 suites green: Leaking 8/8, Sliding Window 10/10, `RateLimiterTest`
-  4/4. Note: `TokenBucketRateLimiterTest` has 10 pre-existing failures (tests
-  pass `(100, 60000)` as token-bucket params) — untouched by the P0 work.
 - **Scope:** All of `src/main/java`, `src/test/java`, and `README.md`
 - **Goal:** Record what is implemented, what is wrong, what is missing, and the
   phased plan to fix it — each bug with a failing-then-passing test.
@@ -26,75 +22,15 @@
 
 ## 2. Bugs (ranked)
 
-### P0 — Critical
-
-#### 2.1 Leaking bucket is inverted
-- **Where:** `LeakingBucketRateLimiter.java:132` (`tokens = capacity`), `:142-156`
-  (`tryConsume` decrements), `:161-169` (`leak()` subtracts leaked tokens).
-- **Actual:** Starts *full*; consuming decrements; waiting makes it *harder* to be
-  allowed, not easier.
-- **Expected:** A real leaking bucket starts *empty*, requests *add* water, and
-  leaking frees space.
-- **Evidence:** `LeakingBucketRateLimiterTest.java:65-82` (`testLeakingEffect`:
-  fill 5, sleep 1.2s at 2/s, expect allowed) should fail — after leaking,
-  `tokens = max(0, 0 − 2) = 0`.
-- **✅ Fixed:** bucket starts empty, `tryConsume` adds tokens when
-  `tokens + tokenCount <= capacity`, `getRemainingTokens` returns free space.
-  `testLeakingEffect` passes.
-
-#### 2.2 `SOFT` is unlimited
-- **Where:** `SlidingWindowLogRateLimiter.java:132-138`.
-- **Actual:** Over-limit `SOFT` returns `true` *without recording a timestamp* —
-  infinite requests, no queue/grace/delay.
-- **Expected:** A bounded grace period / extra allowance, recorded like a normal
-  request.
-- **Related:** `getTimeToReset(SOFT)` always returns `0`
-  (`SlidingWindowLogRateLimiter.java:230-234`); factory `SOFT` for token/leaking
-  buckets returns the identical instance as `HARD`
-  (`RateLimiterFactory.java:52-66`).
-- **✅ Fixed:** `SOFT` allows `limit + 1` recorded requests per window, then
-  denies; `getTimeToReset(SOFT)` waits for the oldest timestamp when exhausted.
-  Proven by `testSoftAllowsOneExtraAndRecordsIt`, `testHardDeniesAtLimit`,
-  `testSoftTimeToResetWhenExhausted`.
-
-### P1 — Major
-
-#### 2.3 Token-bucket 3-arg overload is first-call-wins
-- **Where:** `TokenBucketRateLimiter.java:75-90` (`computeIfAbsent`, line 82).
-- **Actual:** A bucket's rate/capacity are fixed by the first call; later calls
-  with different `tokensPerSecond`/`maxBurstSize` silently reuse them.
-
-#### 2.4 Refill / time math truncates
-- **Where:** `TokenBucketRateLimiter.java:179-187` (refill) and `:210-233`
-  (`getTimeToNextToken`, line 226).
-- **Actual:** `(elapsed * tps) / 1000` drops fractional tokens and resets
-  `lastRefillTime` on any whole token, losing sub-second credit;
-  `(1000 / tps)` integer division gives 333ms instead of 334ms at 3/s.
-
-#### 2.5 Factory ignores sliding-window config
-- **Where:** `RateLimiterFactory.java:36-66` (returns bare
-  `new SlidingWindowLogRateLimiter()`), `Config` fields at `:75-76`.
-- **Actual:** `slidingWindowLimit`/`slidingWindowTime` are stored but never used,
-  and the factory returns base `RateLimiter`, so the 4-arg strategy overloads
-  aren't reachable through it.
-
-#### 2.6 Leaking `getTimeToReset` is almost always `0`
-- **Where:** `LeakingBucketRateLimiter.java:192-215` (`getTimeToNextLeak`).
-- **Actual:** Returns `0` whenever `tokens < capacity`, which is true after the
-  first request.
-- **✅ Fixed** (with §2.1): under the corrected semantics `tokens < capacity`
-  means free space exists; when full, `getTimeToReset` returns the time until
-  one token leaks. Proven by `testGetTimeToResetWhenFull`.
-
 ### P2 — Minor
 
-#### 2.7 Sliding-window read methods mutate under a read lock
+#### 2.1 Sliding-window read methods mutate under a read lock
 - **Where:** `SlidingWindowLogRateLimiter.java:46-67` and `:70-96`.
 - **Actual:** `removeOldTimestamps` runs inside `readLock`; the pre-lock size
   check in `getTimeToReset` (line 78) races; `getRemainingRequests` can return
   negative when called with a smaller limit than the recorded count.
 
-#### 2.8 No validation, no eviction
+#### 2.2 No validation, no eviction
 - **Where:** Constructors at `TokenBucketRateLimiter.java:45-54` and
   `LeakingBucketRateLimiter.java:45-54`; `isAllowed` at
   `LeakingBucketRateLimiter.java:56-71`.
@@ -122,17 +58,9 @@
 
 ## 4. Fix Plan (phased)
 
-1. ✅ **Baseline** — Ran `mvn test`; confirmed `testLeakingEffect` fails.
-2. ✅ **Leaking bucket** — Start empty, add-on-consume, leak frees space; fix
-   `getTimeToReset`.
-3. ✅ **`SOFT`** — Bounded extra allowance (`limit + 1`), recorded like a normal
-   request.
-4. **Factory + token-bucket params** — Wire sliding-window config through the
-   factory; make the 3-arg token-bucket overload respect its parameters.
-5. **Refill math, read methods, validation/eviction** — Fractional-token
-   refill, atomic sliding-window reads, constructor validation, idle-client
-   eviction.
-6. **Tests** — Strategy/factory/leaking tests for each fix; convert or assert
+1. **Read methods, validation/eviction** — Atomic sliding-window reads,
+   constructor validation, idle-client eviction.
+2. **Tests** — Strategy/factory/leaking tests for each fix; convert or assert
    the `Demos` `main()`s.
 
 ---
@@ -140,14 +68,5 @@
 ## 5. Acceptance Criteria & Verification
 
 - Each bug in §2 gets a failing-then-passing test.
-- Final gate: `mvn test` green, including `testLeakingEffect`.
+- Final gate: `mvn test` green.
 - README updated to match the fixed code (enum values, implementation count).
-
----
-
-## 6. Open Decisions
-
-- ✅ Leaking-bucket definition: start empty, add-on-consume (done in §4.2).
-- ✅ `SOFT` extra allowance: `limit + 1` recorded requests per window (done in §4.3).
-- Whether to keep the 3-arg token-bucket overload or make it config-only.
-

@@ -16,6 +16,19 @@ public class SlidingWindowLogRateLimiter implements SlidingWindowRateLimiter {
     // Thread-safe storage of client request timestamps
     private final Map<String, RequestHistory> clientRequests = new ConcurrentHashMap<>();
     private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
+
+    // Defaults used by the 1-arg RateLimiter methods (wired from the factory)
+    private final int defaultLimit;
+    private final long defaultWindowSize;
+
+    public SlidingWindowLogRateLimiter() {
+        this(10, 60000); // default 10 requests per minute
+    }
+
+    public SlidingWindowLogRateLimiter(int defaultLimit, long defaultWindowSize) {
+        this.defaultLimit = defaultLimit;
+        this.defaultWindowSize = defaultWindowSize;
+    }
     
     @Override
     public boolean isAllowed(String clientId, int limit, long windowSize) {
@@ -252,21 +265,21 @@ public class SlidingWindowLogRateLimiter implements SlidingWindowRateLimiter {
     public boolean isAllowed(String clientId) {
         // Default implementation: using typical sliding window parameters 
         // This provides backward compatibility while adhering to the new interface structure
-        return this.isAllowed(clientId, 10, 60000); // default 10 requests per minute
+        return this.isAllowed(clientId, defaultLimit, defaultWindowSize);
     }
     
     @Override
     public int getRemainingRequests(String clientId) {
         // Default implementation: using typical sliding window parameters 
         // This provides backward compatibility while adhering to the new interface structure
-        return this.getRemainingRequests(clientId, 10, 60000); // default 10 requests per minute
+        return this.getRemainingRequests(clientId, defaultLimit, defaultWindowSize);
     }
     
     @Override
     public long getTimeToReset(String clientId) {
         // Default implementation: using typical sliding window parameters 
         // This provides backward compatibility while adhering to the new interface structure
-        return this.getTimeToReset(clientId, 10, 60000); // default 10 requests per minute
+        return this.getTimeToReset(clientId, defaultLimit, defaultWindowSize);
     }
     
     /**

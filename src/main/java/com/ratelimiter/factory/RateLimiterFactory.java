@@ -38,7 +38,7 @@ public class RateLimiterFactory {
             case TOKEN_BUCKET:
                 return new TokenBucketRateLimiter(config.getTokenBucketConfig());
             case SLIDING_WINDOW:
-                return new SlidingWindowLogRateLimiter();
+                return new SlidingWindowLogRateLimiter(config.getSlidingWindowLimit(), config.getSlidingWindowTime());
             case LEAKING_BUCKET:
                 return new LeakingBucketRateLimiter(config.getLeakingBucketConfig());
             default:
@@ -55,9 +55,7 @@ public class RateLimiterFactory {
                 return new TokenBucketRateLimiter(config.getTokenBucketConfig());
             case SLIDING_WINDOW:
                 // For sliding window with soft strategy, we use the enhanced version
-                SlidingWindowLogRateLimiter limiter = new SlidingWindowLogRateLimiter();
-                // Return a wrapper or use the existing soft logic in the implementation
-                return limiter;
+                return new SlidingWindowLogRateLimiter(config.getSlidingWindowLimit(), config.getSlidingWindowTime());
             case LEAKING_BUCKET:
                 return new LeakingBucketRateLimiter(config.getLeakingBucketConfig());
             default:

@@ -80,9 +80,11 @@ public class TokenBucketRateLimiter implements BucketRateLimiter {
         long currentTime = System.currentTimeMillis();
         
         TokenBucket bucket = clientBuckets.computeIfAbsent(clientId, k -> new TokenBucket(tokensPerSecond, maxBurstSize));
-        
+
         lock.writeLock().lock();
         try {
+            // Later calls must respect their parameters, not the first call's
+            bucket.updateConfig(tokensPerSecond, maxBurstSize);
             return bucket.tryConsume(1, currentTime);
         } finally {
             lock.writeLock().unlock();
@@ -101,12 +103,13 @@ public class TokenBucketRateLimiter implements BucketRateLimiter {
             return maxBurstSize;
         }
         
-        lock.readLock().lock();
+        lock.writeLock().lock();
         try {
+            bucket.updateConfig(tokensPerSecond, maxBurstSize);
             long currentTime = System.currentTimeMillis();
             return Math.toIntExact(bucket.getRemainingTokens(currentTime));
         } finally {
-            lock.readLock().unlock();
+            lock.writeLock().unlock();
         }
     }
 
@@ -122,12 +125,13 @@ public class TokenBucketRateLimiter implements BucketRateLimiter {
             return 0;
         }
         
-        lock.readLock().lock();
+        lock.writeLock().lock();
         try {
+            bucket.updateConfig(tokensPerSecond, maxBurstSize);
             long currentTime = System.currentTimeMillis();
             return bucket.getTimeToNextToken(currentTime);
         } finally {
-            lock.readLock().unlock();
+            lock.writeLock().unlock();
         }
     }
     
@@ -135,8 +139,8 @@ public class TokenBucketRateLimiter implements BucketRateLimiter {
      * Internal class representing a token bucket for a specific client
      */
     private static class TokenBucket {
-        private final int tokensPerSecond;
-        private final int maxBurstSize;
+        private int tokensPerSecond;
+        private int maxBurstSize;
         
         // Current number of tokens in the bucket
         private long tokens;
@@ -149,6 +153,18 @@ public class TokenBucketRateLimiter implements BucketRateLimiter {
             this.maxBurstSize = maxBurstSize;
             this.tokens = maxBurstSize; // Start with full capacity
             this.lastRefillTime = System.currentTimeMillis();
+        }
+
+        /** Apply new parameters from a later call, clamping tokens to the new cap. */
+        public void updateConfig(int tokensPerSecond, int maxBurstSize) {
+            bucketLock.writeLock().lock();
+            try {
+                this.tokensPerSecond = tokensPerSecond;
+                this.maxBurstSize = maxBurstSize;
+                this.tokens = Math.min(this.tokens, maxBurstSize);
+            } finally {
+                bucketLock.writeLock().unlock();
+            }
         }
         
         /**
@@ -182,7 +198,8 @@ public class TokenBucketRateLimiter implements BucketRateLimiter {
             
             if (newTokens > 0) {
                 tokens = Math.min(maxBurstSize, tokens + newTokens);
-                lastRefillTime = currentTime;
+                // Advance only by the whole-token interval, preserving sub-second credit
+                lastRefillTime += (newTokens * 1000L) / tokensPerSecond;
             }
         }
         
@@ -221,10 +238,10 @@ public class TokenBucketRateLimiter implements BucketRateLimiter {
                     return 0; // Already have at least one token
                 }
                 
-                // Calculate time until next token is available
+                // Calculate time until next token is available (ceil, not truncated)
                 long tokensNeeded = 1;
-                long timeToNextToken = (tokensNeeded * 1000) / tokensPerSecond; 
-                long timeSinceLastRefill = currentTime - lastRefillTime;
+                long timeToNextToken = (tokensNeeded * 1000L + tokensPerSecond - 1) / tokensPerSecond;
+                long timeSinceLastRefill = currentTime - tempBucket.lastRefillTime;
                 
                 return Math.max(0, timeToNextToken - timeSinceLastRefill);
             } finally {
