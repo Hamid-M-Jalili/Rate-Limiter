@@ -1,9 +1,10 @@
-package com.ratelimiter.factory;
+package Demos;
 
+import com.ratelimiter.factory.RateLimiterFactory;
 import com.ratelimiter.implementations.LeakingBucketRateLimiter;
 import com.ratelimiter.interfaces.RateLimiter;
 
-public class FactoryIntegrationTest {
+public class FactoryIntegrationDemo {
     public static void main(String[] args) {
         System.out.println("=== Factory Integration Test ===");
         

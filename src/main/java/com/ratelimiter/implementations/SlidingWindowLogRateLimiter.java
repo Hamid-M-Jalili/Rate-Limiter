@@ -130,12 +130,13 @@ public class SlidingWindowLogRateLimiter implements SlidingWindowRateLimiter {
                     return false;
                     
                 case SOFT:
-                    // For soft limiting, we allow requests to be queued within a grace period.
-                    // In this implementation, if the client is already at the limit,
-                    // we still allow them to proceed but mark that they're in a "queued" state
-                    // This simple approach allows one extra request when over the limit
-                    // which provides some soft behavior without complex queuing logic
-                    return true;
+                    // Soft limiting allows one extra request beyond the limit, recorded
+                    // like a normal request, so the allowance is bounded per window.
+                    if (history.getTimestamps().size() < limit + 1) {
+                        history.addTimestamp(currentTime);
+                        return true;
+                    }
+                    return false;
                     
                 default:
                     return false;
@@ -228,9 +229,12 @@ public class SlidingWindowLogRateLimiter implements SlidingWindowRateLimiter {
                         return Math.max(0, windowSize - (currentTime - oldestTimestamp));
                         
                     case SOFT:
-                        // For soft strategy, we could potentially return a grace period or 
-                        // indicate that the client will be queued. This implementation returns 0
-                        // to maintain compatibility with existing behavior for soft limiting.
+                        // Soft allowance is exhausted (limit + 1 recorded): wait for the
+                        // oldest timestamp to expire, as with HARD.
+                        if (history.getTimestamps().size() >= limit + 1) {
+                            long softOldestTimestamp = history.getTimestamps().get(0);
+                            return Math.max(0, windowSize - (currentTime - softOldestTimestamp));
+                        }
                         return 0;
                         
                     default:

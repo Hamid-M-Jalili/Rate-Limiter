@@ -129,7 +129,7 @@ public class LeakingBucketRateLimiter implements RateLimiter {
         public LeakingBucket(int leakRate, int capacity) {
             this.leakRate = leakRate;
             this.capacity = capacity;
-            this.tokens = capacity; // Start with full capacity like TokenBucket
+            this.tokens = 0; // Start empty: requests add water, leaking frees space
             this.lastLeakTime = System.currentTimeMillis();
         }
         
@@ -145,8 +145,8 @@ public class LeakingBucketRateLimiter implements RateLimiter {
                 // Leak tokens based on elapsed time
                 leak(currentTime);
                 
-                if (tokens >= tokenCount) {
-                    tokens -= tokenCount;
+                if (tokens + tokenCount <= capacity) {
+                    tokens += tokenCount;
                     return true;
                 }
                 return false;
@@ -180,7 +180,8 @@ public class LeakingBucketRateLimiter implements RateLimiter {
                 tempBucket.lastLeakTime = this.lastLeakTime;
                 
                 tempBucket.leak(currentTime);
-                return Math.max(0, tempBucket.tokens);
+                // Remaining requests = free space, not water currently in the bucket
+                return Math.max(0, capacity - tempBucket.tokens);
             } finally {
                 bucketLock.readLock().unlock();
             }

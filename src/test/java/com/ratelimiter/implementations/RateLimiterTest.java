@@ -1,8 +1,5 @@
-package com.ratelimiter;
+package com.ratelimiter.implementations;
 
-import com.ratelimiter.implementations.LeakingBucketRateLimiter;
-import com.ratelimiter.implementations.SlidingWindowLogRateLimiter;
-import com.ratelimiter.implementations.TokenBucketRateLimiter;
 import com.ratelimiter.interfaces.RateLimiter;
 import com.ratelimiter.interfaces.SlidingWindowRateLimiter;
 import org.junit.jupiter.api.Test;

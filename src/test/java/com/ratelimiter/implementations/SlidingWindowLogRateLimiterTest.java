@@ -1,7 +1,6 @@
-package com.ratelimiter;
+package com.ratelimiter.implementations;
 
-import com.ratelimiter.implementations.SlidingWindowLogRateLimiter;
-import com.ratelimiter.interfaces.SlidingWindowRateLimiter;
+import com.ratelimiter.RateLimitingStrategy;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -9,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 public class SlidingWindowLogRateLimiterTest {
     
-    private SlidingWindowRateLimiter rateLimiter;
+    private SlidingWindowLogRateLimiter rateLimiter;
     
     @BeforeEach
     void setUp() {
@@ -99,4 +98,33 @@ public class SlidingWindowLogRateLimiterTest {
         assertEquals(0, rateLimiter.getRemainingRequests(null, 2, 1000));
         assertEquals(0, rateLimiter.getTimeToReset(null, 2, 1000));
     }
+
+    @Test
+    void testSoftAllowsOneExtraAndRecordsIt() {
+        // SOFT allows limit + 1 recorded requests per window, then denies
+        assertTrue(rateLimiter.isAllowed("client1", 2, 1000, RateLimitingStrategy.SOFT));
+        assertTrue(rateLimiter.isAllowed("client1", 2, 1000, RateLimitingStrategy.SOFT));
+        assertTrue(rateLimiter.isAllowed("client1", 2, 1000, RateLimitingStrategy.SOFT)); // extra
+        assertFalse(rateLimiter.isAllowed("client1", 2, 1000, RateLimitingStrategy.SOFT));
+        // The extra request was recorded: HARD is also over limit now
+        assertFalse(rateLimiter.isAllowed("client1", 2, 1000, RateLimitingStrategy.HARD));
+        assertEquals(0, rateLimiter.getRemainingRequests("client1", 2, 1000, RateLimitingStrategy.SOFT));
+    }
+
+    @Test
+    void testHardDeniesAtLimit() {
+        assertTrue(rateLimiter.isAllowed("client1", 2, 1000, RateLimitingStrategy.HARD));
+        assertTrue(rateLimiter.isAllowed("client1", 2, 1000, RateLimitingStrategy.HARD));
+        assertFalse(rateLimiter.isAllowed("client1", 2, 1000, RateLimitingStrategy.HARD));
+    }
+
+    @Test
+    void testSoftTimeToResetWhenExhausted() {
+        for (int i = 0; i < 3; i++) {
+            assertTrue(rateLimiter.isAllowed("client1", 2, 1000, RateLimitingStrategy.SOFT));
+        }
+        long timeToReset = rateLimiter.getTimeToReset("client1", 2, 1000, RateLimitingStrategy.SOFT);
+        assertTrue(timeToReset > 0 && timeToReset <= 1000);
+    }
+
 }

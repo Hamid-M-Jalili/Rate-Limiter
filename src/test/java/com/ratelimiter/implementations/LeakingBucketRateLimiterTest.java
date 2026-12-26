@@ -1,6 +1,5 @@
-package com.ratelimiter;
+package com.ratelimiter.implementations;
 
-import com.ratelimiter.implementations.LeakingBucketRateLimiter;
 import com.ratelimiter.interfaces.RateLimiter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -100,6 +99,18 @@ public class LeakingBucketRateLimiterTest {
         assertFalse(rateLimiter.isAllowed("client2"));
     }
     
+    @Test
+    void testGetTimeToResetWhenFull() {
+        // Fill the bucket to capacity (5 at 2 leaks/sec)
+        for (int i = 0; i < 5; i++) {
+            assertTrue(rateLimiter.isAllowed("client1"));
+        }
+
+        // Full bucket: one token must leak before another request fits (~500ms)
+        long timeToReset = rateLimiter.getTimeToReset("client1");
+        assertTrue(timeToReset > 0 && timeToReset <= 500);
+    }
+
     @Test
     void testInvalidParameters() {
         // Test with invalid parameters - should return false/0 appropriately
