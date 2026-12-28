@@ -24,6 +24,9 @@ public class TokenBucketRateLimiter implements BucketRateLimiter {
         private final int maxBurstSize;
         
         public Config(int tokensPerSecond, int maxBurstSize) {
+            if (tokensPerSecond <= 0 || maxBurstSize <= 0) {
+                throw new IllegalArgumentException("tokensPerSecond and maxBurstSize must be > 0");
+            }
             this.tokensPerSecond = tokensPerSecond;
             this.maxBurstSize = maxBurstSize;
         }
@@ -38,19 +41,32 @@ public class TokenBucketRateLimiter implements BucketRateLimiter {
     }
     
     private final Config config;
-    
-    /**
-     * Constructor with default configuration
-     */
+    private final long idleTimeoutMs;
+
     public TokenBucketRateLimiter(int tokensPerSecond, int maxBurstSize) {
-        this.config = new Config(tokensPerSecond, maxBurstSize);
+        this(tokensPerSecond, maxBurstSize, 300_000);
     }
-    
-    /**
-     * Constructor with explicit configuration
-     */
+
+    public TokenBucketRateLimiter(int tokensPerSecond, int maxBurstSize, long idleTimeoutMs) {
+        this(new Config(tokensPerSecond, maxBurstSize), idleTimeoutMs);
+    }
+
     public TokenBucketRateLimiter(Config config) {
+        this(config, 300_000);
+    }
+
+    public TokenBucketRateLimiter(Config config, long idleTimeoutMs) {
+        if (config == null || idleTimeoutMs <= 0) {
+            throw new IllegalArgumentException("config must be non-null and idleTimeoutMs > 0");
+        }
         this.config = config;
+        this.idleTimeoutMs = idleTimeoutMs;
+    }
+
+    /** Evict buckets idle for longer than idleTimeoutMs (caller must hold writeLock). */
+    private void evictIdle(long currentTime, String keepClientId) {
+        clientBuckets.entrySet().removeIf(e ->
+                !e.getKey().equals(keepClientId) && currentTime - e.getValue().getLastAccess() > idleTimeoutMs);
     }
     
     @Override
@@ -83,6 +99,7 @@ public class TokenBucketRateLimiter implements BucketRateLimiter {
 
         lock.writeLock().lock();
         try {
+            evictIdle(currentTime, clientId);
             // Later calls must respect their parameters, not the first call's
             bucket.updateConfig(tokensPerSecond, maxBurstSize);
             return bucket.tryConsume(1, currentTime);
@@ -146,6 +163,7 @@ public class TokenBucketRateLimiter implements BucketRateLimiter {
         private long tokens;
         // Last time tokens were refilled
         private long lastRefillTime;
+        private long lastAccess;
         private final ReentrantReadWriteLock bucketLock = new ReentrantReadWriteLock();
         
         public TokenBucket(int tokensPerSecond, int maxBurstSize) {
@@ -153,6 +171,16 @@ public class TokenBucketRateLimiter implements BucketRateLimiter {
             this.maxBurstSize = maxBurstSize;
             this.tokens = maxBurstSize; // Start with full capacity
             this.lastRefillTime = System.currentTimeMillis();
+            this.lastAccess = this.lastRefillTime;
+        }
+
+        public long getLastAccess() {
+            bucketLock.readLock().lock();
+            try {
+                return lastAccess;
+            } finally {
+                bucketLock.readLock().unlock();
+            }
         }
 
         /** Apply new parameters from a later call, clamping tokens to the new cap. */
@@ -176,6 +204,7 @@ public class TokenBucketRateLimiter implements BucketRateLimiter {
         public boolean tryConsume(int tokenCount, long currentTime) {
             bucketLock.writeLock().lock();
             try {
+                lastAccess = currentTime;
                 // Refill tokens based on elapsed time
                 refill(currentTime);
                 

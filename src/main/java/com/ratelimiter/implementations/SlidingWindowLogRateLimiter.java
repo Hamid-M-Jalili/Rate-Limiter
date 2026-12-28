@@ -20,14 +20,29 @@ public class SlidingWindowLogRateLimiter implements SlidingWindowRateLimiter {
     // Defaults used by the 1-arg RateLimiter methods (wired from the factory)
     private final int defaultLimit;
     private final long defaultWindowSize;
+    private final long idleTimeoutMs;
 
     public SlidingWindowLogRateLimiter() {
-        this(10, 60000); // default 10 requests per minute
+        this(10, 60000, 300_000); // default 10 requests per minute, 5 min idle timeout
     }
 
     public SlidingWindowLogRateLimiter(int defaultLimit, long defaultWindowSize) {
+        this(defaultLimit, defaultWindowSize, 300_000);
+    }
+
+    public SlidingWindowLogRateLimiter(int defaultLimit, long defaultWindowSize, long idleTimeoutMs) {
+        if (defaultLimit <= 0 || defaultWindowSize <= 0 || idleTimeoutMs <= 0) {
+            throw new IllegalArgumentException("defaultLimit, defaultWindowSize and idleTimeoutMs must be > 0");
+        }
         this.defaultLimit = defaultLimit;
         this.defaultWindowSize = defaultWindowSize;
+        this.idleTimeoutMs = idleTimeoutMs;
+    }
+
+    /** Evict histories idle for longer than idleTimeoutMs (caller must hold writeLock). */
+    private void evictIdle(long currentTime, String keepClientId) {
+        clientRequests.entrySet().removeIf(e ->
+                !e.getKey().equals(keepClientId) && e.getValue().isIdle(currentTime, idleTimeoutMs));
     }
     
     @Override
@@ -41,9 +56,10 @@ public class SlidingWindowLogRateLimiter implements SlidingWindowRateLimiter {
         
         lock.writeLock().lock();
         try {
+            evictIdle(currentTime, clientId);
             // Remove old timestamps outside the sliding window
             history.removeOldTimestamps(currentTime - windowSize);
-            
+
             if (history.getTimestamps().size() < limit) {
                 // Allow request and add timestamp
                 history.addTimestamp(currentTime);
@@ -68,14 +84,14 @@ public class SlidingWindowLogRateLimiter implements SlidingWindowRateLimiter {
             return limit;
         }
         
-        lock.readLock().lock();
+        lock.writeLock().lock();
         try {
             // Remove old timestamps outside the sliding window
             history.removeOldTimestamps(currentTime - windowSize);
-            
-            return limit - history.getTimestamps().size();
+
+            return Math.max(0, limit - history.getTimestamps().size());
         } finally {
-            lock.readLock().unlock();
+            lock.writeLock().unlock();
         }
     }
     
@@ -88,15 +104,15 @@ public class SlidingWindowLogRateLimiter implements SlidingWindowRateLimiter {
         long currentTime = System.currentTimeMillis();
         RequestHistory history = clientRequests.get(clientId);
         
-        if (history == null || history.getTimestamps().size() < limit) {
+        if (history == null) {
             return 0; // No waiting needed
         }
-        
-        lock.readLock().lock();
+
+        lock.writeLock().lock();
         try {
             // Remove old timestamps outside the sliding window
             history.removeOldTimestamps(currentTime - windowSize);
-            
+
             if (history.getTimestamps().size() >= limit) {
                 long oldestTimestamp = history.getTimestamps().get(0); // First element is oldest
                 return Math.max(0, windowSize - (currentTime - oldestTimestamp));
@@ -104,7 +120,7 @@ public class SlidingWindowLogRateLimiter implements SlidingWindowRateLimiter {
             
             return 0;
         } finally {
-            lock.readLock().unlock();
+            lock.writeLock().unlock();
         }
     }
     
@@ -120,13 +136,14 @@ public class SlidingWindowLogRateLimiter implements SlidingWindowRateLimiter {
         if (strategy == null) {
             strategy = RateLimitingStrategy.HARD;
         }
-        
+            lock.writeLock().unlock();
         long currentTime = System.currentTimeMillis();
-        RequestHistory history = clientRequests.computeIfAbsent(clientId, k -> new RequestHistory());
         
         lock.writeLock().lock();
+        RequestHistory history = clientRequests.computeIfAbsent(clientId, k -> new RequestHistory());
         try {
             // Remove old timestamps outside the sliding window
+            evictIdle(currentTime, clientId);
             history.removeOldTimestamps(currentTime - windowSize);
             
             // Check if we're under limit or handling soft rate limiting
@@ -158,9 +175,8 @@ public class SlidingWindowLogRateLimiter implements SlidingWindowRateLimiter {
             lock.writeLock().unlock();
         }
     }
-    
+
     /**
-     * New method with strategy support for soft rate limiting
      */
     public int getRemainingRequests(String clientId, int limit, long windowSize, RateLimitingStrategy strategy) {
         if (clientId == null || limit <= 0 || windowSize <= 0) {
@@ -179,7 +195,7 @@ public class SlidingWindowLogRateLimiter implements SlidingWindowRateLimiter {
             return limit;
         }
         
-        lock.readLock().lock();
+        lock.writeLock().lock();
         try {
             // Remove old timestamps outside the sliding window
             history.removeOldTimestamps(currentTime - windowSize);
@@ -205,7 +221,7 @@ public class SlidingWindowLogRateLimiter implements SlidingWindowRateLimiter {
                     return limit - currentRequests;
             }
         } finally {
-            lock.readLock().unlock();
+            lock.writeLock().unlock();
         }
     }
     
@@ -229,7 +245,7 @@ public class SlidingWindowLogRateLimiter implements SlidingWindowRateLimiter {
             return 0; // No waiting needed
         }
         
-        lock.readLock().lock();
+        lock.writeLock().lock();
         try {
             // Remove old timestamps outside the sliding window
             history.removeOldTimestamps(currentTime - windowSize);
@@ -253,14 +269,14 @@ public class SlidingWindowLogRateLimiter implements SlidingWindowRateLimiter {
                     default:
                         return 0;
                 }
-            }
-            
+        }
             return 0;
+            
         } finally {
-            lock.readLock().unlock();
+            lock.writeLock().unlock();
         }
     }
-    
+
     @Override
     public boolean isAllowed(String clientId) {
         // Default implementation: using typical sliding window parameters 
@@ -308,6 +324,16 @@ public class SlidingWindowLogRateLimiter implements SlidingWindowRateLimiter {
             }
         }
         
+        /** Idle if empty, or the newest timestamp is older than idleTimeoutMs. */
+        public boolean isIdle(long currentTime, long idleTimeoutMs) {
+            historyLock.readLock().lock();
+            try {
+                return timestamps.isEmpty() || timestamps.get(timestamps.size() - 1) <= currentTime - idleTimeoutMs;
+            } finally {
+                historyLock.readLock().unlock();
+            }
+        }
+
         public void removeOldTimestamps(long cutoffTime) {
             historyLock.writeLock().lock();
             try {

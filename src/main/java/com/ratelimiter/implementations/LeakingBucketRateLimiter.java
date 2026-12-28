@@ -24,6 +24,9 @@ public class LeakingBucketRateLimiter implements RateLimiter {
         private final int capacity; // maximum number of tokens that can be stored
         
         public Config(int leakRate, int capacity) {
+            if (leakRate <= 0 || capacity <= 0) {
+                throw new IllegalArgumentException("leakRate and capacity must be > 0");
+            }
             this.leakRate = leakRate;
             this.capacity = capacity;
         }
@@ -38,19 +41,32 @@ public class LeakingBucketRateLimiter implements RateLimiter {
     }
     
     private final Config config;
-    
-    /**
-     * Constructor with default configuration
-     */
+    private final long idleTimeoutMs;
+
     public LeakingBucketRateLimiter(int leakRate, int capacity) {
-        this.config = new Config(leakRate, capacity);
+        this(leakRate, capacity, 300_000);
     }
-    
-    /**
-     * Constructor with explicit configuration
-     */
+
+    public LeakingBucketRateLimiter(int leakRate, int capacity, long idleTimeoutMs) {
+        this(new Config(leakRate, capacity), idleTimeoutMs);
+    }
+
     public LeakingBucketRateLimiter(Config config) {
+        this(config, 300_000);
+    }
+
+    public LeakingBucketRateLimiter(Config config, long idleTimeoutMs) {
+        if (config == null || idleTimeoutMs <= 0) {
+            throw new IllegalArgumentException("config must be non-null and idleTimeoutMs > 0");
+        }
         this.config = config;
+        this.idleTimeoutMs = idleTimeoutMs;
+    }
+
+    /** Evict buckets idle for longer than idleTimeoutMs (caller must hold writeLock). */
+    private void evictIdle(long currentTime, String keepClientId) {
+        clientBuckets.entrySet().removeIf(e ->
+                !e.getKey().equals(keepClientId) && currentTime - e.getValue().getLastAccess() > idleTimeoutMs);
     }
     
     @Override
@@ -64,6 +80,7 @@ public class LeakingBucketRateLimiter implements RateLimiter {
         
         lock.writeLock().lock();
         try {
+            evictIdle(currentTime, clientId);
             return bucket.tryConsume(1, currentTime);
         } finally {
             lock.writeLock().unlock();
@@ -124,6 +141,7 @@ public class LeakingBucketRateLimiter implements RateLimiter {
         private long tokens;
         // Last time tokens were leaked
         private long lastLeakTime;
+        private long lastAccess;
         private final ReentrantReadWriteLock bucketLock = new ReentrantReadWriteLock();
         
         public LeakingBucket(int leakRate, int capacity) {
@@ -131,6 +149,16 @@ public class LeakingBucketRateLimiter implements RateLimiter {
             this.capacity = capacity;
             this.tokens = 0; // Start empty: requests add water, leaking frees space
             this.lastLeakTime = System.currentTimeMillis();
+            this.lastAccess = this.lastLeakTime;
+        }
+
+        public long getLastAccess() {
+            bucketLock.readLock().lock();
+            try {
+                return lastAccess;
+            } finally {
+                bucketLock.readLock().unlock();
+            }
         }
         
         /**
@@ -142,6 +170,7 @@ public class LeakingBucketRateLimiter implements RateLimiter {
         public boolean tryConsume(int tokenCount, long currentTime) {
             bucketLock.writeLock().lock();
             try {
+                lastAccess = currentTime;
                 // Leak tokens based on elapsed time
                 leak(currentTime);
                 

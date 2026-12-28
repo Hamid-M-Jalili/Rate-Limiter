@@ -1,6 +1,6 @@
 # Rate Limiter Library
 
-A generic rate limiter library with two implementations: **sliding window log** and **token bucket** algorithms.
+A generic rate limiter library with three implementations: **sliding window log**, **token bucket**, and **leaking bucket** algorithms.
 
 ## Features
 
@@ -35,8 +35,8 @@ if (allowed) {
 // Create a rate limiter with 10 tokens per second and burst capacity of 20
 RateLimiter rateLimiter = new TokenBucketRateLimiter(10, 20);
 
-// Check if a request is allowed 
-boolean allowed = rateLimiter.isAllowed("client1", 100, 60000); 
+// Check if a request is allowed
+boolean allowed = rateLimiter.isAllowed("client1", 10, 20);
 
 if (allowed) {
     // Process the request
@@ -65,10 +65,10 @@ long timeToReset = rateLimiter.getTimeToReset("client1", 10, 60000);
 RateLimiter rateLimiter = new TokenBucketRateLimiter(5, 10);
 
 // Get remaining requests (tokens in the bucket)
-int remaining = rateLimiter.getRemainingRequests("client1", 100, 60000); 
+int remaining = rateLimiter.getRemainingRequests("client1", 5, 10);
 
 // Get time until next token becomes available
-long timeToReset = rateLimiter.getTimeToReset("client1", 100, 60000);
+long timeToReset = rateLimiter.getTimeToReset("client1", 5, 10);
 ```
 
 ## API Reference
@@ -127,17 +127,13 @@ The rate limiter interface supports different strategies through the `RateLimiti
 // Use hard rate limiting (immediate rejection)
 boolean allowed = rateLimiter.isAllowed("client1", 10, 60000, RateLimitingStrategy.HARD);
 
-// Use soft rate limiting (may queue or delay when over limit) 
+// Use soft rate limiting (may queue or delay when over limit)
 boolean allowed = rateLimiter.isAllowed("client1", 10, 60000, RateLimitingStrategy.SOFT);
-
-// For TokenBucket, the strategy parameter is ignored as token bucket only supports HARD strategy
-boolean allowed = rateLimiter.isAllowed("client1", 10, 60000, RateLimitingStrategy.TOKEN_BUCKET);
 ```
 
 The supported strategies are:
 - **HARD**: Requests are immediately accepted or rejected based on limits
-- **SOFT**: Requests may be queued when over limit with a grace period before rejection  
-- **TOKEN_BUCKET**: Uses the token bucket algorithm for rate limiting (only available in TokenBucketRateLimiter)
+- **SOFT**: Requests may be queued when over limit with a grace period before rejection
 
 ## Integration
 
@@ -155,7 +151,7 @@ Or by building a JAR file and including it in your classpath.
 
 ## Implementation Details
 
-The library provides two rate limiting algorithms:
+The library provides three rate limiting algorithms:
 
 ### Sliding Window Log Algorithm
 Uses timestamp-based tracking of client requests with:
@@ -172,8 +168,14 @@ Uses a token bucket approach with:
 - Thread-safe operations using ConcurrentHashMap and ReentrantReadWriteLocks for individual buckets
 - Memory-efficient storage that automatically manages bucket state
 
+### Leaking Bucket Algorithm
+Uses a leaking bucket approach with:
+- Configurable leak rate (tokens leaked per second)
+- Configurable capacity (maximum tokens stored)
+- Requests add tokens; leaking frees space
+
 The TokenBucketRateLimiter has two constructors:
-1. `TokenBucketRateLimiter(int tokensPerSecond, int maxBurstSize)` 
+1. `TokenBucketRateLimiter(int tokensPerSecond, int maxBurstSize)`
 2. `TokenBucketRateLimiter(Config config)`
 
 ## Requirements

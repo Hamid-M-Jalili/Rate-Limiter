@@ -20,11 +20,11 @@ public class TokenBucketRateLimiterTest {
         String clientId = "client1";
         
         // Should be allowed initially (full bucket)
-        assertTrue(rateLimiter.isAllowed(clientId, 100, 60000));
+        assertTrue(rateLimiter.isAllowed(clientId, 10, 20));
         
         // Should still be allowed within burst capacity
         for (int i = 0; i < 19; i++) {
-            assertTrue(rateLimiter.isAllowed(clientId, 100, 60000));
+            assertTrue(rateLimiter.isAllowed(clientId, 10, 20));
         }
     }
 
@@ -34,11 +34,11 @@ public class TokenBucketRateLimiterTest {
         
         // Fill up the bucket to maximum capacity
         for (int i = 0; i < 20; i++) {
-            assertTrue(rateLimiter.isAllowed(clientId, 100, 2000));
+            assertTrue(rateLimiter.isAllowed(clientId, 10, 20));
         }
         
         // Should deny requests when tokens are exhausted and no refill occurred
-        assertFalse(rateLimiter.isAllowed(clientId, 100, 2000));
+        assertFalse(rateLimiter.isAllowed(clientId, 10, 20));
     }
 
     @Test
@@ -46,11 +46,11 @@ public class TokenBucketRateLimiterTest {
         String clientId = "client3";
         
         // Initially should have max burst size remaining
-        assertEquals(20, rateLimiter.getRemainingRequests(clientId, 100, 60000));
+        assertEquals(20, rateLimiter.getRemainingRequests(clientId, 10, 20));
         
         // After consuming one token
-        rateLimiter.isAllowed(clientId, 100, 60000);
-        assertEquals(19, rateLimiter.getRemainingRequests(clientId, 100, 60000));
+        rateLimiter.isAllowed(clientId, 10, 20);
+        assertEquals(19, rateLimiter.getRemainingRequests(clientId, 10, 20));
     }
 
     @Test
@@ -58,11 +58,11 @@ public class TokenBucketRateLimiterTest {
         String clientId = "client4";
         
         // Initially should return 0 as bucket is full
-        assertEquals(0, rateLimiter.getTimeToReset(clientId, 100, 60000));
+        assertEquals(0, rateLimiter.getTimeToReset(clientId, 10, 20));
         
         // After consuming tokens, there might be a delay until next token becomes available
-        rateLimiter.isAllowed(clientId, 100, 60000);
-        long timeToReset = rateLimiter.getTimeToReset(clientId, 100, 60000);
+        rateLimiter.isAllowed(clientId, 10, 20);
+        long timeToReset = rateLimiter.getTimeToReset(clientId, 10, 20);
         assertTrue(timeToReset >= 0); // Should be non-negative
     }
 
@@ -72,12 +72,12 @@ public class TokenBucketRateLimiterTest {
         String client2 = "client2";
         
         // Both clients should be able to make requests independently
-        assertTrue(rateLimiter.isAllowed(client1, 100, 60000));
-        assertTrue(rateLimiter.isAllowed(client2, 100, 60000));
+        assertTrue(rateLimiter.isAllowed(client1, 10, 20));
+        assertTrue(rateLimiter.isAllowed(client2, 10, 20));
         
         // Each client's bucket is independent
-        assertEquals(19, rateLimiter.getRemainingRequests(client1, 100, 60000));
-        assertEquals(19, rateLimiter.getRemainingRequests(client2, 100, 60000));
+        assertEquals(19, rateLimiter.getRemainingRequests(client1, 10, 20));
+        assertEquals(19, rateLimiter.getRemainingRequests(client2, 10, 20));
     }
 
     @Test
@@ -89,17 +89,17 @@ public class TokenBucketRateLimiterTest {
         
         // Fill up the bucket
         for (int i = 0; i < 5; i++) {
-            assertTrue(slowRateLimiter.isAllowed(clientId, 100, 60000));
+            assertTrue(slowRateLimiter.isAllowed(clientId, 2, 5));
         }
-        
+
         // Should be denied now
-        assertFalse(slowRateLimiter.isAllowed(clientId, 100, 60000));
+        assertFalse(slowRateLimiter.isAllowed(clientId, 2, 5));
         
         // Wait for refill (at least 500ms to ensure token refill)
         Thread.sleep(600);
         
         // Should be allowed again after refill
-        assertTrue(slowRateLimiter.isAllowed(clientId, 100, 60000));
+        assertTrue(slowRateLimiter.isAllowed(clientId, 2, 5));
     }
 
     @Test
@@ -107,17 +107,17 @@ public class TokenBucketRateLimiterTest {
         String clientId = "client";
         
         // Test with null client ID
-        assertFalse(rateLimiter.isAllowed(null, 100, 60000));
+        assertFalse(rateLimiter.isAllowed(null, 10, 20));
         
         // Test with invalid parameters
         assertFalse(rateLimiter.isAllowed(clientId, 0, 60000));
         assertFalse(rateLimiter.isAllowed(clientId, 100, 0));
         
         // Test remaining requests with null client ID
-        assertEquals(0, rateLimiter.getRemainingRequests(null, 100, 60000));
+        assertEquals(0, rateLimiter.getRemainingRequests(null, 10, 20));
         
         // Test time to reset with null client ID
-        assertEquals(0, rateLimiter.getTimeToReset(null, 100, 60000));
+        assertEquals(0, rateLimiter.getTimeToReset(null, 10, 20));
     }
     
     @Test
@@ -129,12 +129,12 @@ public class TokenBucketRateLimiterTest {
         String clientId = "testClient";
         
         // Both should allow initial burst
-        assertTrue(limiter1.isAllowed(clientId, 100, 60000));
-        assertTrue(limiter2.isAllowed(clientId, 100, 60000));
+        assertTrue(limiter1.isAllowed(clientId, 5, 10));
+        assertTrue(limiter2.isAllowed(clientId, 100, 50));
         
         // Test remaining requests with different configurations
-        assertEquals(9, limiter1.getRemainingRequests(clientId, 100, 60000));
-        assertEquals(49, limiter2.getRemainingRequests(clientId, 100, 60000));
+        assertEquals(9, limiter1.getRemainingRequests(clientId, 5, 10));
+        assertEquals(49, limiter2.getRemainingRequests(clientId, 100, 50));
     }
     
     @Test
@@ -145,36 +145,20 @@ public class TokenBucketRateLimiterTest {
         String clientId = "configClient";
         
         // Should work with explicit configuration
-        assertTrue(limiter.isAllowed(clientId, 100, 60000));
-        assertEquals(14, limiter.getRemainingRequests(clientId, 100, 60000));
+        assertTrue(limiter.isAllowed(clientId, 3, 15));
+        assertEquals(14, limiter.getRemainingRequests(clientId, 3, 15));
     }
     
     @Test
     public void testTokenBucketWithZeroRate() {
-        TokenBucketRateLimiter limiter = new TokenBucketRateLimiter(0, 5);
-        
-        String clientId = "zeroRateClient";
-        
-        // With zero rate, should only allow burst capacity initially
-        assertTrue(limiter.isAllowed(clientId, 100, 60000));
-        assertFalse(limiter.isAllowed(clientId, 100, 60000)); // No refill for zero rate
-        
-        assertEquals(4, limiter.getRemainingRequests(clientId, 100, 60000));
+        assertThrows(IllegalArgumentException.class, () -> new TokenBucketRateLimiter(0, 5));
     }
     
     @Test
     public void testTokenBucketWithZeroBurst() {
-        TokenBucketRateLimiter limiter = new TokenBucketRateLimiter(5, 0);
-        
-        String clientId = "zeroBurstClient";
-        
-        // With zero burst capacity, should only allow one token at a time with refill
-        assertFalse(limiter.isAllowed(clientId, 100, 60000)); // No initial tokens
-        
-        // After waiting for refill (but still need to wait for first token)
-        assertEquals(0, limiter.getRemainingRequests(clientId, 100, 60000));
+        assertThrows(IllegalArgumentException.class, () -> new TokenBucketRateLimiter(5, 0));
     }
-    
+
     @Test
     public void testConcurrentAccess() {
         TokenBucketRateLimiter limiter = new TokenBucketRateLimiter(20, 40);
@@ -187,7 +171,7 @@ public class TokenBucketRateLimiterTest {
             final String clientId = "client" + i;
             threads[i] = new Thread(() -> {
                 for (int j = 0; j < 10; j++) {
-                    if (limiter.isAllowed(clientId, 100, 60000)) {
+                    if (limiter.isAllowed(clientId, 20, 40)) {
                         allowedCount[0]++;
                     }
                 }
@@ -220,16 +204,16 @@ public class TokenBucketRateLimiterTest {
         
         // Consume all tokens
         for (int i = 0; i < 10; i++) {
-            assertTrue(limiter.isAllowed(clientId, 100, 60000));
+            assertTrue(limiter.isAllowed(clientId, 3, 10));
         }
-        
-        assertEquals(0, limiter.getRemainingRequests(clientId, 100, 60000));
-        
+
+        assertEquals(0, limiter.getRemainingRequests(clientId, 3, 10));
+
         // Wait for refill
         Thread.sleep(500);
-        
+
         // Should have some tokens now
-        long remaining = limiter.getRemainingRequests(clientId, 100, 60000);
+        long remaining = limiter.getRemainingRequests(clientId, 3, 10);
         assertTrue(remaining > 0 && remaining <= 10);
     }
     
@@ -241,19 +225,19 @@ public class TokenBucketRateLimiterTest {
         
         // Consume all tokens
         for (int i = 0; i < 5; i++) {
-            assertTrue(limiter.isAllowed(clientId, 100, 60000));
+            assertTrue(limiter.isAllowed(clientId, 2, 5));
         }
-        
+
         // Should be denied now
-        assertFalse(limiter.isAllowed(clientId, 100, 60000));
-        
-        long timeToReset = limiter.getTimeToReset(clientId, 100, 60000);
+        assertFalse(limiter.isAllowed(clientId, 2, 5));
+
+        long timeToReset = limiter.getTimeToReset(clientId, 2, 5);
         assertTrue(timeToReset > 0);
-        
+
         // After waiting for refill
         Thread.sleep(1200); // Wait for more than one token refill period
-        
+
         // Should be able to make a request now
-        assertTrue(limiter.isAllowed(clientId, 100, 60000));
+        assertTrue(limiter.isAllowed(clientId, 2, 5));
     }
 }
